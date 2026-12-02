@@ -12,9 +12,12 @@ import {
   Flame,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   PlusCircle,
+  Receipt,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Trophy,
   UserCheck,
   Wallet,
@@ -54,9 +57,11 @@ const CREATOR_NAV = [
 
 const BRAND_NAV = [
   { href: "/brand/onboarding", label: "Dashboard & Brand", icon: LayoutDashboard },
+  { href: "/brand/campaigns", label: "Campaigns", icon: Megaphone },
   { href: "/brand/campaigns/new", label: "Launch Campaign", icon: PlusCircle },
   { href: "/brand/applications", label: "Applications", icon: UserCheck },
   { href: "/brand/review", label: "Review Queue", icon: ShieldAlert },
+  { href: "/brand/billing", label: "Escrow & Billing", icon: Receipt },
   { href: "/discover", label: "Marketplace", icon: Compass },
 ];
 
@@ -90,7 +95,13 @@ export function WorkspaceShell({
   const unreadCount = notifications.filter((n) => !n.isRead).length;
   const levelInfo = getCreatorLevel(user?.approvedViewsTotal ?? 0);
 
-  const activeNav = mode === "brand" ? BRAND_NAV : CREATOR_NAV;
+  const isAdmin = Boolean(user?.roles?.includes("ADMIN"));
+  const activeNav =
+    mode === "brand"
+      ? isAdmin
+        ? [...BRAND_NAV, { href: "/admin", label: "Trust & Safety", icon: ShieldCheck }]
+        : BRAND_NAV
+      : CREATOR_NAV;
 
   async function handleSignOut() {
     await fetch("/api/auth/logout", { method: "POST" });

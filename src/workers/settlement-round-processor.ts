@@ -1,10 +1,11 @@
 import { getIstDateString } from "@/lib/format";
-import { settleSubmissionDeltaToCreator } from "@/lib/ledger";
+import { releasePendingToAvailable } from "@/lib/ledger";
 import { prisma } from "@/lib/prisma";
 import { incrLeaderboardRupees } from "@/lib/redis";
 
 /**
  * Rolling 10-day settlement round processor (7 days earning + 3-day hold).
+ * Releases matured CREATOR_PENDING earnings into CREATOR_AVAILABLE.
  */
 export async function runSettlementRoundProcessor() {
   const holdCutoff = new Date(Date.now() - 3 * 86400 * 1000);
@@ -22,11 +23,11 @@ export async function runSettlementRoundProcessor() {
     const delta = sub.earnedPaise - sub.settledPaise;
     if (delta <= 0n) continue;
 
-    const res = await settleSubmissionDeltaToCreator({
+    const res = await releasePendingToAvailable({
       submissionId: sub.id,
       campaignId: sub.campaignId,
       userId: sub.userId,
-      deltaPaise: delta,
+      amountPaise: delta,
       roundKey,
     });
 

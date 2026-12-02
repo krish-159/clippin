@@ -17,14 +17,34 @@ export async function runBotScoreEvaluator(submissionId: string) {
   const deltaViews24h = Math.max(0, sub.latestViews - prevViews);
   const deltaLikes24h = Math.max(0, sub.latestLikes - (prevSnap?.likes ?? 0));
 
-  const sharedAccountsCount = sub.submittedIp
-    ? await prisma.submission
-        .groupBy({
-          by: ["userId"],
-          where: { submittedIp: sub.submittedIp },
-        })
-        .then((rows) => rows.length)
-    : 1;
+  const [sharedAccountsCount, creatorHistory] = await Promise.all([
+    sub.submittedIp
+      ? prisma.submission
+          .groupBy({
+            by: ["userId"],
+            where: { submittedIp: sub.submittedIp },
+          })
+          .then((rows) => rows.length)
+      : Promise.resolve(1),
+    prisma.submission.findMany({
+      where: { userId: sub.userId, id: { not: sub.id }, latestViews: { gt: 0 } },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+      select: { latestViews: true, latestLikes: true },
+    }),
+  ]);
+
+  let creatorMedianViews = 20000;
+  let creatorAvgLikeRatio = 0.05;
+  if (creatorHistory.length >= 3) {
+    const sortedViews = creatorHistory.map((h) => h.latestViews).sort((a, b) => a - b);
+    creatorMedianViews = sortedViews[Math.floor(sortedViews.length / 2)];
+    creatorAvgLikeRatio =
+      creatorHistory.reduce(
+        (acc, h) => acc + h.latestLikes / Math.max(1, h.latestViews),
+        0
+      ) / creatorHistory.length;
+  }
 
   const geo = (latestSnap?.audienceGeoJson as { IN?: number } | null) ?? null;
 
@@ -38,8 +58,8 @@ export async function runBotScoreEvaluator(submissionId: string) {
     prevViews,
     deltaViews24h,
     deltaLikes24h,
-    creatorMedianViews: 20000,
-    creatorAvgLikeRatio: 0.05,
+    creatorMedianViews,
+    creatorAvgLikeRatio,
     spamCommentPct: latestSnap?.spamCommentPct ?? null,
     accountsReached: latestSnap?.accountsReached ?? null,
     avgWatchTimeSec: latestSnap?.avgWatchTimeSec ?? null,

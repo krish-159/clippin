@@ -31,7 +31,7 @@ export function assertBalancedLegs(legs: LedgerLeg[]): void {
 
 /**
  * Atomically posts a balanced set of LedgerEntry rows (sum of deltaPaise === 0).
- * Idempotent on txGroupId: if entries with idempotencyKey prefix already exist, returns cleanly.
+ * Idempotent on txGroupId: if entries already exist, returns cleanly.
  */
 export async function postBalancedLedgerTx(
   tx: Prisma.TransactionClient | PrismaClient,
@@ -76,7 +76,7 @@ export async function getAccountBalancePaise(
 
 /**
  * Computes Creator wallet breakdown:
- * - queuedPaise: earned on approved clips in active 7d+3d window not yet settled to available
+ * - queuedPaise: earned on approved clips in active 7d+3d hold (CREATOR_PENDING)
  * - arrivingPaise: payouts currently QUEUED / PROCESSING
  * - availablePaise: CREATOR_AVAILABLE ledger balance
  * - receivedPaise: total completed net payouts
@@ -109,7 +109,6 @@ export async function getCreatorWalletSummary(userId: string) {
     }
   }
 
-  // Also include unsettled earnedPaise from approved submissions if not yet swept
   const activeSubs = await prisma.submission.findMany({
     where: { userId, status: "APPROVED" },
     select: { earnedPaise: true, settledPaise: true },
@@ -135,7 +134,6 @@ export async function getCreatorWalletSummary(userId: string) {
 
 /**
  * Credits BRAND_ESCROW and PLATFORM_FEE when a Razorpay payment is captured.
- * Source account is external clearing ("PLATFORM:GATEWAY_CLEARING" represented as WITHDRAWAL_CLEARING external inflow).
  */
 export async function recordCampaignEscrowFunding(params: {
   campaignId: string;
@@ -145,7 +143,7 @@ export async function recordCampaignEscrowFunding(params: {
   paymentId: string;
 }) {
   const totalPaid = params.budgetPaise + params.platformFeePaise + params.gstOnFeePaise;
-  const txGroupId = `escrow_fund_${params.campaignId}_${params.paymentId}`;
+  const txGroupId = `escrow_fund_${params.campaignId}`;
 
   return prisma.$transaction(async (tx) => {
     const res = await postBalancedLedgerTx(tx, txGroupId, [
@@ -159,7 +157,7 @@ export async function recordCampaignEscrowFunding(params: {
         accountType: "BRAND_ESCROW",
         ownerId: params.campaignId,
         deltaPaise: params.budgetPaise,
-        metadata: { type: "CAMPAIGN_ESCROW_CREDIT" },
+        metadata: { type: "CAMPAIGN_ESCROW_CREDIT", paymentId: params.paymentId },
       },
       {
         accountType: "PLATFORM_FEE",
@@ -182,59 +180,175 @@ export async function recordCampaignEscrowFunding(params: {
 }
 
 /**
- * Settles a delta from BRAND_ESCROW -> CREATOR_PENDING -> CREATOR_AVAILABLE on rolling rounds.
+ * Reserves approved clip earnings from BRAND_ESCROW -> CREATOR_PENDING (7-day earning + 3-day hold).
  */
-export async function settleSubmissionDeltaToCreator(params: {
+export async function reserveSubmissionToPending(params: {
   submissionId: string;
   campaignId: string;
   userId: string;
   deltaPaise: bigint;
-  roundKey: string;
+  reserveKey: string;
 }) {
   if (params.deltaPaise <= 0n) return { skipped: true };
 
   return prisma.$transaction(async (tx) => {
-    const escrowBalance = await getAccountBalancePaise(tx, "BRAND_ESCROW", params.campaignId);
-    const payable = escrowBalance >= params.deltaPaise ? params.deltaPaise : escrowBalance;
-    if (payable <= 0n) return { skipped: true };
+    await tx.$queryRaw`SELECT id FROM "Campaign" WHERE id = ${params.campaignId} FOR UPDATE`;
 
-    const txGroupId = `settle_${params.submissionId}_${params.roundKey}`;
+    const escrowBalance = await getAccountBalancePaise(tx, "BRAND_ESCROW", params.campaignId);
+    const reservable = escrowBalance >= params.deltaPaise ? params.deltaPaise : escrowBalance;
+    if (reservable <= 0n) return { skipped: true };
+
+    const txGroupId = `reserve_${params.submissionId}_${params.reserveKey}`;
     const res = await postBalancedLedgerTx(tx, txGroupId, [
       {
         accountType: "BRAND_ESCROW",
         ownerId: params.campaignId,
-        deltaPaise: -payable,
-        metadata: { submissionId: params.submissionId, roundKey: params.roundKey },
+        deltaPaise: -reservable,
+        metadata: { submissionId: params.submissionId, reserveKey: params.reserveKey },
       },
       {
-        accountType: "CREATOR_AVAILABLE",
+        accountType: "CREATOR_PENDING",
         ownerId: params.userId,
-        deltaPaise: payable,
-        metadata: { submissionId: params.submissionId, roundKey: params.roundKey },
+        deltaPaise: reservable,
+        metadata: { submissionId: params.submissionId, reserveKey: params.reserveKey },
       },
     ]);
 
     if (!res.skipped) {
-      await tx.submission.update({
-        where: { id: params.submissionId },
-        data: { settledPaise: { increment: payable } },
-      });
       await tx.campaign.update({
         where: { id: params.campaignId },
-        data: { spentPaise: { increment: payable } },
-      });
-      await tx.user.update({
-        where: { id: params.userId },
-        data: { lifetimeEarnedPaise: { increment: payable } },
+        data: { spentPaise: { increment: reservable } },
       });
     }
 
-    return { skipped: res.skipped, settledPaise: payable };
+    return { skipped: res.skipped, reservedPaise: reservable };
   });
 }
 
 /**
- * Atomically debits CREATOR_AVAILABLE -> WITHDRAWAL_CLEARING + PLATFORM_FEE (5% fee, 0% for Thalaiva)
+ * Releases matured CREATOR_PENDING earnings (or remaining BRAND_ESCROW if unreserved) -> CREATOR_AVAILABLE.
+ */
+export async function releasePendingToAvailable(params: {
+  submissionId: string;
+  campaignId: string;
+  userId: string;
+  amountPaise: bigint;
+  roundKey: string;
+}) {
+  if (params.amountPaise <= 0n) return { skipped: true };
+
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${params.userId} FOR UPDATE`;
+
+    const pendingBal = await getAccountBalancePaise(tx, "CREATOR_PENDING", params.userId);
+    const fromPending = pendingBal >= params.amountPaise ? params.amountPaise : pendingBal;
+    const remainder = params.amountPaise - fromPending;
+
+    const legs: LedgerLeg[] = [];
+    let totalSettled = fromPending;
+
+    if (fromPending > 0n) {
+      legs.push({
+        accountType: "CREATOR_PENDING",
+        ownerId: params.userId,
+        deltaPaise: -fromPending,
+        metadata: { submissionId: params.submissionId, roundKey: params.roundKey },
+      });
+    }
+
+    if (remainder > 0n) {
+      const escrowBal = await getAccountBalancePaise(tx, "BRAND_ESCROW", params.campaignId);
+      const fromEscrow = escrowBal >= remainder ? remainder : escrowBal;
+      if (fromEscrow > 0n) {
+        legs.push({
+          accountType: "BRAND_ESCROW",
+          ownerId: params.campaignId,
+          deltaPaise: -fromEscrow,
+          metadata: { submissionId: params.submissionId, roundKey: params.roundKey },
+        });
+        totalSettled += fromEscrow;
+        await tx.campaign.update({
+          where: { id: params.campaignId },
+          data: { spentPaise: { increment: fromEscrow } },
+        });
+      }
+    }
+
+    if (totalSettled <= 0n) return { skipped: true };
+
+    legs.push({
+      accountType: "CREATOR_AVAILABLE",
+      ownerId: params.userId,
+      deltaPaise: totalSettled,
+      metadata: { submissionId: params.submissionId, roundKey: params.roundKey },
+    });
+
+    const txGroupId = `settle_${params.submissionId}_${params.roundKey}`;
+    const res = await postBalancedLedgerTx(tx, txGroupId, legs);
+
+    if (!res.skipped) {
+      await tx.submission.update({
+        where: { id: params.submissionId },
+        data: { settledPaise: { increment: totalSettled } },
+      });
+      await tx.user.update({
+        where: { id: params.userId },
+        data: { lifetimeEarnedPaise: { increment: totalSettled } },
+      });
+    }
+
+    return { skipped: res.skipped, settledPaise: totalSettled };
+  });
+}
+
+/**
+ * Forfeits unsettled pending earnings on confirmed fraud back to BRAND_ESCROW.
+ */
+export async function forfeitPendingSubmissionEarnings(submissionId: string) {
+  return prisma.$transaction(async (tx) => {
+    const sub = await tx.submission.findUnique({ where: { id: submissionId } });
+    if (!sub) return null;
+
+    const unsettled = sub.earnedPaise - sub.settledPaise;
+    if (unsettled > 0n) {
+      const pendingBal = await getAccountBalancePaise(tx, "CREATOR_PENDING", sub.userId);
+      const reversible = pendingBal >= unsettled ? unsettled : pendingBal;
+      if (reversible > 0n) {
+        await postBalancedLedgerTx(tx, `forfeit_${sub.id}`, [
+          {
+            accountType: "CREATOR_PENDING",
+            ownerId: sub.userId,
+            deltaPaise: -reversible,
+            metadata: { submissionId: sub.id, reason: "CONFIRMED_FRAUD" },
+          },
+          {
+            accountType: "BRAND_ESCROW",
+            ownerId: sub.campaignId,
+            deltaPaise: reversible,
+            metadata: { submissionId: sub.id, reason: "CONFIRMED_FRAUD_REFUND" },
+          },
+        ]);
+        await tx.campaign.update({
+          where: { id: sub.campaignId },
+          data: { spentPaise: { decrement: reversible } },
+        });
+      }
+    }
+
+    return tx.submission.update({
+      where: { id: sub.id },
+      data: {
+        status: "REJECTED",
+        rejectionCode: "NON_GENUINE_VIEWS",
+        rejectionNote: "Confirmed non-genuine views after Trust & Safety fraud audit.",
+        earnedPaise: sub.settledPaise,
+      },
+    });
+  });
+}
+
+/**
+ * Atomically debits CREATOR_AVAILABLE -> WITHDRAWAL_CLEARING + PLATFORM_FEE
  * and creates a Payout record.
  */
 export async function initiateCreatorWithdrawal(params: {
@@ -257,7 +371,6 @@ export async function initiateCreatorWithdrawal(params: {
   const txGroupId = `withdraw_${payoutId}`;
 
   return prisma.$transaction(async (tx) => {
-    // Advisory row lock on user to prevent concurrent double-spend withdrawals
     await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${params.userId} FOR UPDATE`;
 
     const available = await getAccountBalancePaise(tx, "CREATOR_AVAILABLE", params.userId);
@@ -291,19 +404,17 @@ export async function initiateCreatorWithdrawal(params: {
 
     await postBalancedLedgerTx(tx, txGroupId, legs);
 
-    const payout = await tx.payout.create({
+    return tx.payout.create({
       data: {
         userId: params.userId,
         upiId: params.upiId,
         grossPaise: params.grossPaise,
         feePaise,
         netPaise,
-        razorpayxPayoutId: `rpx_${payoutId}`,
-        status: process.env.PAYMENT_MODE === "live" ? "PROCESSING" : "COMPLETED",
+        razorpayxPayoutId: process.env.PAYMENT_MODE === "live" ? null : `rpx_${payoutId}`,
+        status: process.env.PAYMENT_MODE === "live" ? "QUEUED" : "COMPLETED",
       },
     });
-
-    return payout;
   });
 }
 

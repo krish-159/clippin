@@ -282,6 +282,7 @@ async function main() {
   await prisma.notification.deleteMany();
   await prisma.activityEvent.deleteMany();
   await prisma.pollVote.deleteMany();
+  await prisma.feedLike.deleteMany();
   await prisma.feedReply.deleteMany();
   await prisma.feedPost.deleteMany();
   await prisma.payout.deleteMany();

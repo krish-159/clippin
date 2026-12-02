@@ -316,14 +316,14 @@ export function AuthModal({ open, redirectPath, onClose }: AuthModalProps) {
 
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           <a
-            href={`/api/auth/google/callback?demo=aarav&next=${encodeURIComponent(redirectPath || "/feed")}`}
+            href={`/api/auth/google/start?demo=aarav&next=${encodeURIComponent(redirectPath || "/feed")}`}
             className="flex items-center justify-center gap-2 rounded-full border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50"
           >
             <span className="h-2 w-2 rounded-full bg-[#10B981]" />
             Google · Creator (Aarav)
           </a>
           <a
-            href={`/api/auth/google/callback?demo=brand&next=${encodeURIComponent(redirectPath || "/brand/review")}`}
+            href={`/api/auth/google/start?demo=brand&next=${encodeURIComponent(redirectPath || "/brand/review")}`}
             className="flex items-center justify-center gap-2 rounded-full border border-[#E2E8F0] bg-white px-4 py-2.5 text-xs font-semibold text-[#0F172A] transition hover:bg-slate-50"
           >
             <span className="h-2 w-2 rounded-full bg-[#2563EB]" />

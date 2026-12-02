@@ -111,6 +111,7 @@ model User {
   payouts        Payout[]
   feedPosts      FeedPost[]
   feedReplies    FeedReply[]
+  feedLikes      FeedLike[]
   pollVotes      PollVote[]
   notifications  Notification[]
 }
@@ -186,6 +187,7 @@ model Campaign {
   requirementsJson      Json             // Structured checklist + ASCI disclosure + banned claims
   questionsJson         Json?            // Up to 3 optional application questions
   status                CampaignStatus   @default(DRAFT)
+  razorpayOrderId       String?          @unique
   endsAt                DateTime
   createdAt             DateTime         @default(now())
   updatedAt             DateTime         @updatedAt
@@ -315,6 +317,19 @@ model FeedPost {
   author  User        @relation(fields: [authorId], references: [id])
   votes   PollVote[]
   replies FeedReply[]
+  likes   FeedLike[]
+}
+
+model FeedLike {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  createdAt DateTime @default(now())
+
+  post FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
 }
 
 model FeedReply {

@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { getCurrentUser, serializeBigInts } from "@/lib/auth";
+import { assertSameOrigin, getCurrentUser, serializeBigInts } from "@/lib/auth";
 import { formatINRFromPaise, getCreatorLevel } from "@/lib/format";
 import { MIN_WITHDRAWAL_PAISE, UPI_ID_REGEX } from "@/lib/guardrails";
-import { initiateCreatorWithdrawal } from "@/lib/ledger";
+import { initiateCreatorWithdrawal, reverseFailedWithdrawal } from "@/lib/ledger";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
+import { dispatchLiveRazorpayXPayout } from "@/lib/razorpay";
 import { emitTickerEvent } from "@/lib/redis";
 
 const schema = z.object({
@@ -17,8 +19,24 @@ const schema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    if (!assertSameOrigin(req)) {
+      return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+    }
+
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+    const rl = await checkRateLimit({
+      key: `withdraw:${user.id}`,
+      limit: 5,
+      windowSec: 600,
+    });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Rate limit reached. Retry in ${rl.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
 
     const body = await req.json();
     const parsed = schema.safeParse(body);
@@ -37,12 +55,35 @@ export async function POST(req: NextRequest) {
     const level = getCreatorLevel(user.approvedViewsTotal);
     const isThalaiva = level.name === "Thalaiva";
 
-    const payout = await initiateCreatorWithdrawal({
+    let payout = await initiateCreatorWithdrawal({
       userId: user.id,
       upiId: parsed.data.upiId,
       grossPaise,
       isThalaiva,
     });
+
+    if (process.env.PAYMENT_MODE === "live") {
+      try {
+        const rpx = await dispatchLiveRazorpayXPayout({
+          payoutId: payout.id,
+          userId: user.id,
+          name: user.name,
+          upiId: parsed.data.upiId,
+          netPaise: Number(payout.netPaise),
+        });
+        payout = await prisma.payout.update({
+          where: { id: payout.id },
+          data: {
+            razorpayxPayoutId: rpx.razorpayxPayoutId,
+            status: rpx.status,
+          },
+        });
+      } catch (err) {
+        const reason = (err as Error).message || "RazorpayX payout dispatch failed";
+        await reverseFailedWithdrawal(payout.id, reason);
+        return NextResponse.json({ error: reason }, { status: 502 });
+      }
+    }
 
     if (user.upiId !== parsed.data.upiId) {
       await prisma.user.update({

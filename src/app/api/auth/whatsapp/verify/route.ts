@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
+  assertSameOrigin,
   buildSessionCookieOptions,
   serializeBigInts,
   signSessionToken,
@@ -8,6 +9,7 @@ import {
 } from "@/lib/auth";
 import { INDIAN_PHONE_REGEX } from "@/lib/guardrails";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 
 const schema = z.object({
   phoneE164: z.string().trim().regex(INDIAN_PHONE_REGEX),
@@ -22,6 +24,19 @@ const schema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
+    if (!assertSameOrigin(req)) {
+      return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+    }
+
+    const ip = getClientIp(req);
+    const rl = await checkRateLimit({ key: `otp_verify:${ip}`, limit: 10, windowSec: 600 });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Too many verification attempts. Retry in ${rl.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
+
     const body = await req.json();
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
@@ -32,7 +47,8 @@ export async function POST(req: NextRequest) {
     }
 
     const { phoneE164, code, name, stateName, fpVisitorId } = parsed.data;
-    if (!verifyStoredOtp(phoneE164, code)) {
+    const valid = await verifyStoredOtp(phoneE164, code);
+    if (!valid) {
       return NextResponse.json({ error: "Invalid or expired OTP code." }, { status: 401 });
     }
 

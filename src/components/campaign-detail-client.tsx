@@ -138,6 +138,18 @@ export function CampaignDetailClient({
     submitAccountId || membership?.socialAccountId || verifiedAccounts[0]?.id || "";
   const selectedSubmitAccount = verifiedAccounts.find((a) => a.id === activeSubmitAccountId);
 
+  const { data: recentShortsData } = useQuery<{
+    shorts: Array<{ videoId: string; title: string; url: string; viewCount: number }>;
+  }>({
+    queryKey: ["recent-shorts", selectedSubmitAccount?.id],
+    enabled: Boolean(me?.user && unlocked && selectedSubmitAccount?.platform === "YOUTUBE"),
+    queryFn: async () => {
+      const res = await fetch("/api/social?recent_shorts=1");
+      if (!res.ok) return { shorts: [] };
+      return res.json();
+    },
+  });
+
   const checklist = campaign.requirementsJson?.checklist ?? [];
   const allChecklistDone =
     disclosureChecked && checklist.every((_, idx) => Boolean(checkedItems[idx]));
@@ -578,6 +590,26 @@ export function CampaignDetailClient({
                     placeholder="https://www.instagram.com/reel/... or https://youtube.com/shorts/..."
                     className="mt-1.5 w-full rounded-xl border border-[#E2E8F0] px-3.5 py-2.5 text-sm"
                   />
+                  {selectedSubmitAccount?.platform === "YOUTUBE" &&
+                    (recentShortsData?.shorts?.length ?? 0) > 0 && (
+                      <div className="mt-2 rounded-xl border border-slate-200 bg-[#F8FAFC] p-2.5">
+                        <p className="text-[11px] font-bold text-[#475569]">
+                          Quick-Pick Shorts Posted in Last 2 Hours:
+                        </p>
+                        <div className="mt-1.5 flex flex-wrap gap-1.5">
+                          {recentShortsData!.shorts.map((sh) => (
+                            <button
+                              key={sh.videoId}
+                              type="button"
+                              onClick={() => setPostUrl(sh.url)}
+                              className="rounded-full border border-[#E2E8F0] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#0F172A] hover:border-[#2563EB]"
+                            >
+                              {sh.title}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                 </div>
 
                 <div className="space-y-2 rounded-2xl border border-[#E2E8F0] bg-[#F8FAFC] p-4">

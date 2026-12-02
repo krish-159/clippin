@@ -1,10 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { evaluateBotScore } from "@/lib/anti-fraud";
-import { getCurrentUser, serializeBigInts } from "@/lib/auth";
+import { assertSameOrigin, getCurrentUser, serializeBigInts } from "@/lib/auth";
 import { getIstDateString } from "@/lib/format";
 import { extractCanonicalPostId } from "@/lib/guardrails";
 import { prisma } from "@/lib/prisma";
+import { checkRateLimit } from "@/lib/rate-limit";
 
 const createSchema = z.object({
   campaignId: z.string().min(1),
@@ -96,8 +97,19 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!assertSameOrigin(req)) {
+      return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+    }
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "Sign in to submit clips." }, { status: 401 });
+
+    const rl = await checkRateLimit({ key: `submit:${user.id}`, limit: 15, windowSec: 3600 });
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: `Submission rate limit reached. Retry in ${rl.retryAfterSec}s.` },
+        { status: 429 }
+      );
+    }
 
     const body = await req.json();
     const parsed = createSchema.safeParse(body);

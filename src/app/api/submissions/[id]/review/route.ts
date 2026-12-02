@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { RejectionCode } from "@prisma/client";
 import { z } from "zod";
-import { getCurrentUser, serializeBigInts } from "@/lib/auth";
+import { assertSameOrigin, getCurrentUser, serializeBigInts } from "@/lib/auth";
 import { formatINRFromPaise } from "@/lib/format";
 import { REJECTION_REASONS } from "@/lib/guardrails";
-import { settleSubmissionDeltaToCreator } from "@/lib/ledger";
+import { reserveSubmissionToPending } from "@/lib/ledger";
 import { prisma } from "@/lib/prisma";
-import { emitTickerEvent, incrLeaderboardRupees, incrLeaderboardViews } from "@/lib/redis";
+import { emitTickerEvent, incrLeaderboardViews } from "@/lib/redis";
 
 const schema = z.object({
   action: z.enum(["APPROVE", "REQUEST_PROOF", "FLAG", "REJECT"]),
@@ -29,6 +29,10 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    if (!assertSameOrigin(req)) {
+      return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+    }
+
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -118,11 +122,19 @@ export async function PATCH(
       return NextResponse.json({ ok: true, submission: serializeBigInts(updated) });
     }
 
-    // APPROVE
+    // APPROVE — idempotent guard against double-approval inflation
+    if (sub.status === "APPROVED") {
+      return NextResponse.json(
+        { error: "Submission is already approved." },
+        { status: 409 }
+      );
+    }
+
+    const eligibleViews = sub.latestViews >= sub.campaign.minViews ? sub.latestViews : 0;
     const computedEarned = BigInt(
       Math.min(
         Number(sub.campaign.capPaise),
-        Math.floor((sub.latestViews / 1000) * Number(sub.campaign.cpmPaise))
+        Math.floor((eligibleViews / 1000) * Number(sub.campaign.cpmPaise))
       )
     );
 
@@ -135,16 +147,16 @@ export async function PATCH(
       },
     });
 
-    const deltaPaise = updated.earnedPaise - updated.settledPaise;
-    if (deltaPaise > 0n) {
-      await settleSubmissionDeltaToCreator({
+    // Reserve earned amount from BRAND_ESCROW -> CREATOR_PENDING (rolling 7d+3d hold)
+    const unreserved = updated.earnedPaise - updated.settledPaise;
+    if (unreserved > 0n) {
+      await reserveSubmissionToPending({
         submissionId: sub.id,
         campaignId: sub.campaignId,
         userId: sub.userId,
-        deltaPaise,
-        roundKey: "instant_approve",
+        deltaPaise: unreserved,
+        reserveKey: "initial_approve",
       });
-      await incrLeaderboardRupees(sub.userId, Number(deltaPaise));
     }
 
     await prisma.user.update({
@@ -157,7 +169,7 @@ export async function PATCH(
     await emitTickerEvent({
       eventType: "CLIP_APPROVED",
       firstNameOrHandle: sub.user.name,
-      actionSummary: `'s clip approved · ${amtLabel} earned`,
+      actionSummary: `'s clip approved · ${amtLabel} queued`,
       stateName: sub.user.stateName || "India",
       amountPaise: updated.earnedPaise,
       campaignId: sub.campaignId,
@@ -166,8 +178,8 @@ export async function PATCH(
     await prisma.notification.create({
       data: {
         userId: sub.userId,
-        title: "Clip approved!",
-        body: `Earned ${amtLabel} on ${sub.campaign.title.split("—")[0].trim()}.`,
+        title: "Clip approved (3-day hold active)",
+        body: `${amtLabel} queued from ${sub.campaign.title.split("—")[0].trim()} and will settle to Available after the rolling hold.`,
         linkUrl: "/wallet",
       },
     });

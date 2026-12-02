@@ -1,9 +1,9 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRight, Flame, Play, Sparkles, TrendingUp } from "lucide-react";
+import { ArrowRight, ExternalLink, Flame, Play, Sparkles, TrendingUp, X } from "lucide-react";
 import { formatINRFromPaise, formatViews } from "@/lib/format";
 import { VerifiedBadge } from "./brand-mark";
 import { CampaignCard, CampaignCardData } from "./campaign-card";
@@ -43,6 +43,18 @@ export function DiscoverClient({
   const [filters, setFilters] = useState<DiscoverFilters>(DEFAULT_FILTERS);
   const [heroIdx, setHeroIdx] = useState(0);
   const [searchWindow, setSearchWindow] = useState<"24h" | "7d" | "30d">("24h");
+  const [activeClip, setActiveClip] = useState<DiscoverTopClip | null>(null);
+  const [extraCampaigns, setExtraCampaigns] = useState<DiscoverCampaignExt[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const clipDialogRef = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const dlg = clipDialogRef.current;
+    if (!dlg) return;
+    if (activeClip && !dlg.open) dlg.showModal();
+    else if (!activeClip && dlg.open) dlg.close();
+  }, [activeClip]);
 
   const featuredList = initialCampaigns.filter((c) => c.isFeatured);
   const heroSlides = featuredList.length > 0 ? featuredList : initialCampaigns.slice(0, 3);
@@ -64,7 +76,10 @@ export function DiscoverClient({
     filters.budgetBand !== "ANY" ||
     filters.platform !== "ALL";
 
-  const { data: filteredData, isLoading } = useQuery<{ campaigns: DiscoverCampaignExt[] }>({
+  const { data: filteredData, isLoading } = useQuery<{
+    campaigns: DiscoverCampaignExt[];
+    nextCursor?: string | null;
+  }>({
     queryKey: ["discover-campaigns", filters],
     queryFn: async () => {
       const qs = new URLSearchParams();
@@ -79,10 +94,41 @@ export function DiscoverClient({
       if (!res.ok) throw new Error("Failed");
       return res.json();
     },
-    initialData: hasActiveFilter ? undefined : { campaigns: initialCampaigns },
+    initialData: hasActiveFilter ? undefined : { campaigns: initialCampaigns, nextCursor: null },
   });
 
-  const campaigns = filteredData?.campaigns ?? initialCampaigns;
+  useEffect(() => {
+    setExtraCampaigns([]);
+    setNextCursor(filteredData?.nextCursor ?? null);
+  }, [filteredData]);
+
+  const campaigns = [...(filteredData?.campaigns ?? initialCampaigns), ...extraCampaigns];
+
+  async function handleLoadMore() {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const qs = new URLSearchParams({ cursor: nextCursor });
+      if (filters.q) qs.set("q", filters.q);
+      if (filters.type !== "ALL") qs.set("type", filters.type);
+      if (filters.sort !== "newest") qs.set("sort", filters.sort);
+      if (filters.model !== "ALL") qs.set("model", filters.model);
+      if (filters.category !== "ALL") qs.set("category", filters.category);
+      if (filters.budgetBand !== "ANY") qs.set("budgetBand", filters.budgetBand);
+      if (filters.platform !== "ALL") qs.set("platform", filters.platform);
+      const res = await fetch(`/api/campaigns?${qs.toString()}`);
+      if (res.ok) {
+        const more = (await res.json()) as {
+          campaigns: DiscoverCampaignExt[];
+          nextCursor: string | null;
+        };
+        setExtraCampaigns((prev) => [...prev, ...more.campaigns]);
+        setNextCursor(more.nextCursor);
+      }
+    } finally {
+      setLoadingMore(false);
+    }
+  }
 
   const mostSearched = [...initialCampaigns].sort((a, b) => {
     if (searchWindow === "24h") return b.searchCount24h - a.searchCount24h;
@@ -240,10 +286,11 @@ export function DiscoverClient({
                     "from-indigo-950 via-purple-900 to-pink-700",
                   ];
                   return (
-                    <Link
+                    <button
                       key={clip.id}
-                      href={`/campaigns/${clip.campaignId}`}
-                      className={`relative aspect-[9/16] w-[170px] shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br ${
+                      type="button"
+                      onClick={() => setActiveClip(clip)}
+                      className={`relative aspect-[9/16] w-[170px] shrink-0 overflow-hidden rounded-2xl bg-gradient-to-br text-left ${
                         gradients[i % gradients.length]
                       } p-3.5 text-white shadow-sm transition hover:-translate-y-0.5`}
                     >
@@ -262,7 +309,7 @@ export function DiscoverClient({
                         <p className="mt-1.5 truncate text-xs font-bold">{clip.title}</p>
                         <p className="truncate text-[10px] text-slate-200">@{clip.handle}</p>
                       </div>
-                    </Link>
+                    </button>
                   );
                 })}
               </div>
@@ -327,14 +374,82 @@ export function DiscoverClient({
               </button>
             </div>
           ) : (
-            <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-              {campaigns.map((c) => (
-                <CampaignCard key={c.id} campaign={c} />
-              ))}
-            </div>
+            <>
+              <div className="mt-4 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {campaigns.map((c) => (
+                  <CampaignCard key={c.id} campaign={c} />
+                ))}
+              </div>
+              {nextCursor && (
+                <div className="mt-6 flex justify-center">
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={handleLoadMore}
+                    className="rounded-full border border-[#E2E8F0] bg-white px-6 py-2.5 text-xs font-bold text-[#0F172A] hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    {loadingMore ? "Loading..." : "Load More Campaigns"}
+                  </button>
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>
+
+      {/* 9:16 Top Clip Preview Modal */}
+      <dialog
+        ref={clipDialogRef}
+        closedby="any"
+        aria-labelledby="top-clip-title"
+        onClose={() => setActiveClip(null)}
+        className="w-[min(92vw,360px)] rounded-3xl border border-slate-800 bg-slate-950 p-0 text-white shadow-2xl"
+      >
+        {activeClip && (
+          <div className="p-5">
+            <div className="flex items-center justify-between">
+              <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-bold text-emerald-300">
+                {activeClip.platform} · @{activeClip.handle}
+              </span>
+              <button
+                type="button"
+                aria-label="Close clip preview"
+                onClick={() => setActiveClip(null)}
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-white/10 text-white hover:bg-white/20"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="mt-4 flex aspect-[9/14] flex-col justify-between rounded-2xl bg-gradient-to-br from-slate-900 via-blue-950 to-emerald-900 p-5">
+              <div className="flex items-center justify-between">
+                <span className="font-mono-num rounded-full bg-black/50 px-3 py-1 text-xs font-bold">
+                  {formatViews(activeClip.views)} verified views
+                </span>
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/20">
+                  <Play className="h-5 w-5 fill-white" aria-hidden="true" />
+                </span>
+              </div>
+              <div>
+                <span className="font-mono-num inline-block rounded-full bg-[#10B981] px-3 py-1 text-xs font-extrabold text-slate-950">
+                  {formatINRFromPaise(activeClip.earnedPaise)} Paid
+                </span>
+                <h2 id="top-clip-title" className="font-heading mt-2 text-lg font-extrabold">
+                  {activeClip.title}
+                </h2>
+                <p className="text-xs text-slate-300">By {activeClip.creatorName}</p>
+              </div>
+            </div>
+            <Link
+              href={`/campaigns/${activeClip.campaignId}`}
+              onClick={() => setActiveClip(null)}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-full bg-white py-3 text-xs font-extrabold text-[#0F172A] hover:bg-slate-100"
+            >
+              Clip This Campaign
+              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          </div>
+        )}
+      </dialog>
 
       <FloatingSearchBar filters={filters} onChange={setFilters} />
     </WorkspaceShell>

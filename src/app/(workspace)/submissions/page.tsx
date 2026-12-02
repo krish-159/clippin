@@ -62,7 +62,45 @@ export default function SubmissionsPage() {
   const [appealTarget, setAppealTarget] = useState<string | null>(null);
   const [appealText, setAppealText] = useState("");
   const [proofVideoUrl, setProofVideoUrl] = useState("");
+  const [uploadingProof, setUploadingProof] = useState(false);
   const [submittingAppeal, setSubmittingAppeal] = useState(false);
+
+  async function handleProofFileSelect(file: File | undefined) {
+    if (!file) return;
+    setUploadingProof(true);
+    try {
+      const presignRes = await fetch("/api/uploads/presign", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          purpose: "proof_video",
+          filename: file.name,
+          contentType: file.type || "video/mp4",
+          sizeBytes: file.size,
+        }),
+      });
+      const presign = await presignRes.json();
+      if (!presignRes.ok) {
+        pushToast(presign.error || "Could not prepare upload", "error");
+        return;
+      }
+      if (presign.mode === "s3" && presign.uploadUrl) {
+        const putRes = await fetch(presign.uploadUrl, {
+          method: "PUT",
+          headers: { "Content-Type": file.type || "video/mp4" },
+          body: file,
+        });
+        if (!putRes.ok) {
+          pushToast("S3/R2 video upload failed", "error");
+          return;
+        }
+      }
+      setProofVideoUrl(presign.publicUrl);
+      pushToast("Analytics proof recording attached!", "success");
+    } finally {
+      setUploadingProof(false);
+    }
+  }
 
   async function handleAppeal(subId: string) {
     setSubmittingAppeal(true);
@@ -243,11 +281,28 @@ export default function SubmissionsPage() {
                       placeholder="Explain why your clip satisfies the brief rules..."
                       className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
                     />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#E2E8F0] bg-white px-3.5 py-1.5 text-xs font-bold text-[#0F172A] hover:bg-slate-50">
+                        <Video className="h-3.5 w-3.5 text-[#2563EB]" aria-hidden="true" />
+                        <span>{uploadingProof ? "Uploading..." : "Upload MP4/MOV Screen Recording"}</span>
+                        <input
+                          type="file"
+                          accept="video/mp4,video/quicktime,video/webm"
+                          className="sr-only"
+                          onChange={(e) => handleProofFileSelect(e.target.files?.[0])}
+                        />
+                      </label>
+                      {proofVideoUrl && (
+                        <span className="truncate text-[11px] font-semibold text-[#059669]">
+                          Attached ✓
+                        </span>
+                      )}
+                    </div>
                     <input
                       type="url"
                       value={proofVideoUrl}
                       onChange={(e) => setProofVideoUrl(e.target.value)}
-                      placeholder="Optional (mandatory for NON_GENUINE_VIEWS): MP4/Drive analytics recording URL"
+                      placeholder="Or paste MP4/Drive analytics recording URL"
                       className="w-full rounded-xl border border-[#E2E8F0] bg-white px-3 py-2 text-xs"
                     />
                     <div className="flex justify-end gap-2">

@@ -21,6 +21,8 @@ export async function GET(req: NextRequest) {
     const budgetBand = sp.get("budgetBand") || "ANY"; // ANY | UNDER_10K | 10K_1L | 1L_PLUS
     const platform = sp.get("platform") || "ALL"; // ALL | INSTAGRAM | YOUTUBE | X
     const mine = sp.get("mine") === "true";
+    const cursor = sp.get("cursor") || undefined;
+    const limit = Math.min(24, Math.max(6, Number(sp.get("limit") || "12")));
 
     const where: Prisma.CampaignWhereInput = {};
 
@@ -72,7 +74,7 @@ export async function GET(req: NextRequest) {
     else if (sort === "highest_budget") orderBy = { budgetPaise: "desc" };
     else if (sort === "most_creators") orderBy = { memberships: { _count: "desc" } };
 
-    const campaigns = await prisma.campaign.findMany({
+    const rows = await prisma.campaign.findMany({
       where,
       orderBy,
       include: {
@@ -89,11 +91,30 @@ export async function GET(req: NextRequest) {
           select: { memberships: true, submissions: true },
         },
       },
-      take: 48,
+      ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      take: limit + 1,
     });
+
+    const hasMore = rows.length > limit;
+    const campaigns = hasMore ? rows.slice(0, limit) : rows;
+    const nextCursor = hasMore ? campaigns[campaigns.length - 1]?.id ?? null : null;
+
+    if (q && campaigns.length > 0 && !mine) {
+      prisma.campaign
+        .updateMany({
+          where: { id: { in: campaigns.slice(0, 5).map((c) => c.id) } },
+          data: {
+            searchCount24h: { increment: 1 },
+            searchCount7d: { increment: 1 },
+            searchCount30d: { increment: 1 },
+          },
+        })
+        .catch(() => {});
+    }
 
     return NextResponse.json({
       campaigns: serializeBigInts(campaigns),
+      nextCursor,
     });
   } catch (err) {
     console.error("GET /api/campaigns error:", err);

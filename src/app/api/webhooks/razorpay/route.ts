@@ -1,8 +1,8 @@
-import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { GST_ON_FEE_PCT } from "@/lib/guardrails";
 import { recordCampaignEscrowFunding, reverseFailedWithdrawal } from "@/lib/ledger";
 import { prisma } from "@/lib/prisma";
+import { verifyTimingSafeHmacHex } from "@/lib/razorpay";
 
 export async function POST(req: NextRequest) {
   try {
@@ -10,12 +10,15 @@ export async function POST(req: NextRequest) {
     const signature = req.headers.get("x-razorpay-signature") || "";
     const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET || "";
 
-    if (process.env.PAYMENT_MODE === "live" && webhookSecret) {
-      const expected = crypto
-        .createHmac("sha256", webhookSecret)
-        .update(rawBody)
-        .digest("hex");
-      if (signature !== expected) {
+    if (process.env.PAYMENT_MODE === "live") {
+      if (!webhookSecret) {
+        console.error("RAZORPAY_WEBHOOK_SECRET missing in PAYMENT_MODE=live");
+        return NextResponse.json(
+          { error: "Webhook verification not configured" },
+          { status: 500 }
+        );
+      }
+      if (!verifyTimingSafeHmacHex(rawBody, webhookSecret, signature)) {
         return NextResponse.json({ error: "Invalid webhook signature" }, { status: 401 });
       }
     }
@@ -26,6 +29,8 @@ export async function POST(req: NextRequest) {
     if (eventName === "payment.captured") {
       const entity = event.payload?.payment?.entity;
       const campaignId = entity?.notes?.campaignId as string | undefined;
+      const capturedAmountPaise = BigInt(entity?.amount ?? 0);
+
       if (campaignId && entity?.id) {
         const campaign = await prisma.campaign.findUnique({ where: { id: campaignId } });
         if (campaign) {
@@ -33,6 +38,15 @@ export async function POST(req: NextRequest) {
             Math.round((Number(campaign.budgetPaise) * campaign.platformFeePct) / 100)
           );
           const gst = BigInt(Math.round((Number(fee) * GST_ON_FEE_PCT) / 100));
+          const expectedTotal = campaign.budgetPaise + fee + gst;
+
+          if (capturedAmountPaise > 0n && capturedAmountPaise < expectedTotal) {
+            return NextResponse.json(
+              { error: "Captured amount is less than required escrow total." },
+              { status: 400 }
+            );
+          }
+
           await recordCampaignEscrowFunding({
             campaignId: campaign.id,
             budgetPaise: campaign.budgetPaise,

@@ -1,8 +1,14 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { encryptOAuthToken, getCurrentUser, serializeBigInts } from "@/lib/auth";
+import {
+  assertSameOrigin,
+  encryptOAuthToken,
+  getCurrentUser,
+  serializeBigInts,
+} from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import { fetchRecentShortsForAccount, verifyPublicBioCodeLive } from "@/lib/social-api";
 
 const initSchema = z.object({
   platform: z.enum(["INSTAGRAM", "YOUTUBE", "X"]),
@@ -18,7 +24,37 @@ const oauthSchema = z.object({
   handle: z.string().trim().min(2).max(60),
 });
 
+export async function GET(req: NextRequest) {
+  const user = await getCurrentUser();
+  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  if (req.nextUrl.searchParams.get("recent_shorts") === "1") {
+    const ytAccount = user.socialAccounts.find(
+      (a) => a.platform === "YOUTUBE" && a.verifiedAt
+    );
+    if (!ytAccount) {
+      return NextResponse.json({ shorts: [], connected: false });
+    }
+    const shorts = await fetchRecentShortsForAccount({
+      handle: ytAccount.handle,
+      oauthTokenEnc: ytAccount.oauthTokenEnc,
+    });
+    return NextResponse.json({
+      shorts,
+      connected: true,
+      accountId: ytAccount.id,
+      handle: ytAccount.handle,
+    });
+  }
+
+  return NextResponse.json({ socialAccounts: serializeBigInts(user.socialAccounts) });
+}
+
 export async function POST(req: NextRequest) {
+  if (!assertSameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  }
+
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -70,8 +106,22 @@ export async function POST(req: NextRequest) {
     if (!account) {
       return NextResponse.json({ error: "Account not found." }, { status: 404 });
     }
+    if (!account.bioCode) {
+      return NextResponse.json({ error: "Generate a bio verification code first." }, { status: 400 });
+    }
 
-    // In mock mode, confirm token verification immediately; live mode checks profile bio HTML/API
+    const verified = await verifyPublicBioCodeLive({
+      platform: account.platform,
+      handle: account.handle,
+      bioCode: account.bioCode,
+    });
+    if (!verified) {
+      return NextResponse.json(
+        { error: `Could not find ${account.bioCode} in @${account.handle}'s public bio yet.` },
+        { status: 400 }
+      );
+    }
+
     const updated = await prisma.socialAccount.update({
       where: { id: account.id },
       data: {
@@ -84,6 +134,13 @@ export async function POST(req: NextRequest) {
   }
 
   if (action === "oauth_connect") {
+    if (process.env.SOCIAL_API_MODE === "live") {
+      return NextResponse.json(
+        { error: "Direct mock OAuth connect is disabled when SOCIAL_API_MODE=live." },
+        { status: 403 }
+      );
+    }
+
     const parsed = oauthSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: "Invalid OAuth payload." }, { status: 400 });
@@ -133,6 +190,10 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  if (!assertSameOrigin(req)) {
+    return NextResponse.json({ error: "Invalid request origin" }, { status: 403 });
+  }
+
   const user = await getCurrentUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
@@ -144,7 +205,6 @@ export async function DELETE(req: NextRequest) {
   });
   if (!account) return NextResponse.json({ error: "Not found" }, { status: 404 });
 
-  // Revoke OAuth token & purge stored analytics metadata per Google/Meta policy
   await prisma.socialAccount.update({
     where: { id: account.id },
     data: {
