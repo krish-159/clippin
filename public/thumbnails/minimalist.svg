@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" fill="none">
+  <defs>
+    <linearGradient id="g6" x1="0" y1="0" x2="800" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#18181B"/>
+      <stop offset="55%" stop-color="#334155"/>
+      <stop offset="100%" stop-color="#0D9488"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#g6)"/>
+  <rect x="48" y="48" width="176" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.14"/>
+  <text x="136" y="71" text-anchor="middle" fill="#CCFBF1" font-family="sans-serif" font-weight="700" font-size="14">LIFESTYLE · ENGLISH</text>
+  <text x="48" y="210" fill="#FFFFFF" font-family="sans-serif" font-weight="800" font-size="44">Minimalist Lab</text>
+  <text x="48" y="260" fill="#F1F5F9" font-family="sans-serif" font-weight="600" font-size="24">Science-Backed Skincare UGC</text>
+  <rect x="48" y="310" width="210" height="52" rx="26" fill="#FFFFFF"/>
+  <text x="153" y="343" text-anchor="middle" fill="#0F172A" font-family="monospace" font-weight="800" font-size="20">₹45 / 1K · INVITE</text>
+</svg>

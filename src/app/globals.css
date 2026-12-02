@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #F8FAFC;
+  --bg-surface: #FFFFFF;
+  --border-crisp: #E2E8F0;
+  --ink-primary: #0F172A;
+  --ink-secondary: #475569;
+  --brand-blue: #2563EB;
+  --brand-emerald: #10B981;
+  --emerald-pill-bg: #ECFDF5;
+  --emerald-pill-fg: #059669;
+  --orange-progress: #EA580C;
+  --purple-pool: #7C3AED;
+}
+
+html,
+body {
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  font-family: var(--font-inter), system-ui, -apple-system, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.font-heading {
+  font-family: var(--font-jakarta), system-ui, -apple-system, sans-serif;
+  letter-spacing: -0.025em;
+}
+
+.font-mono-num {
+  font-family: var(--font-jetbrains), ui-monospace, SFMono-Regular, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.brand-gradient-text {
+  background: linear-gradient(135deg, #2563EB 0%, #10B981 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.brand-gradient-bg {
+  background: linear-gradient(135deg, #2563EB 0%, #10B981 100%);
+}
+
+/* Native <dialog> modal scroll containment & backdrop per Modern Web Guidance */
+dialog:modal {
+  overscroll-behavior: contain;
+  margin: auto;
+  max-height: min(90dvh, 760px);
+}
+
+dialog::backdrop {
+  background-color: rgba(15, 23, 42, 0.48);
+  backdrop-filter: blur(4px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid #2563EB;
+  outline-offset: 2px;
+}
+
+@keyframes tickerSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-ticker-in {
+  animation: tickerSlideIn 0.25s ease-out;
+}

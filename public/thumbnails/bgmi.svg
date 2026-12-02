@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" fill="none">
+  <defs>
+    <linearGradient id="g5" x1="0" y1="0" x2="800" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#090D16"/>
+      <stop offset="55%" stop-color="#0F766E"/>
+      <stop offset="100%" stop-color="#EAB308"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#g5)"/>
+  <rect x="48" y="48" width="160" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.14"/>
+  <text x="128" y="71" text-anchor="middle" fill="#FEF08A" font-family="sans-serif" font-weight="700" font-size="14">GAMING · HINGLISH</text>
+  <text x="48" y="210" fill="#FFFFFF" font-family="sans-serif" font-weight="800" font-size="44">KRAFTON BGMI</text>
+  <text x="48" y="260" fill="#ECFEFF" font-family="sans-serif" font-weight="600" font-size="24">1v4 Clutch &amp; Lobby Moments</text>
+  <rect x="48" y="310" width="210" height="52" rx="26" fill="#10B981"/>
+  <text x="153" y="343" text-anchor="middle" fill="#06281E" font-family="monospace" font-weight="800" font-size="20">₹30 / 1K VIEWS</text>
+</svg>

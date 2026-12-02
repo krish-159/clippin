@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 450" fill="none">
+  <defs>
+    <linearGradient id="g4" x1="0" y1="0" x2="800" y2="450" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E1B4B"/>
+      <stop offset="55%" stop-color="#6D28D9"/>
+      <stop offset="100%" stop-color="#EC4899"/>
+    </linearGradient>
+  </defs>
+  <rect width="800" height="450" fill="url(#g4)"/>
+  <circle cx="640" cy="140" r="150" fill="#F472B6" fill-opacity="0.18"/>
+  <rect x="48" y="48" width="160" height="36" rx="18" fill="#FFFFFF" fill-opacity="0.14"/>
+  <text x="128" y="71" text-anchor="middle" fill="#DDD6FE" font-family="sans-serif" font-weight="700" font-size="14">PODCASTS · HINDI</text>
+  <text x="48" y="210" fill="#FFFFFF" font-family="sans-serif" font-weight="800" font-size="44">Kuku FM</text>
+  <text x="48" y="260" fill="#F5F3FF" font-family="sans-serif" font-weight="600" font-size="24">Thriller Story Hook Pool</text>
+  <rect x="48" y="310" width="210" height="52" rx="26" fill="#7C3AED"/>
+  <text x="153" y="343" text-anchor="middle" fill="#FFFFFF" font-family="monospace" font-weight="800" font-size="20">₹50K PRIZE POOL</text>
+</svg>

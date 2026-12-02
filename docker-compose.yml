@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: clippin-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: clippin
+      POSTGRES_PASSWORD: clippin_dev_password
+      POSTGRES_DB: clippin
+    ports:
+      - "5432:5432"
+    volumes:
+      - clippin_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U clippin"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: clippin-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - clippin_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  clippin_pg_data:
+  clippin_redis_data:

@@ -1,0 +1,366 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  CREATOR
+  BRAND
+  ADMIN
+}
+
+enum SocialPlatform {
+  INSTAGRAM
+  YOUTUBE
+  X
+}
+
+enum PayoutModel {
+  CPM
+  PER_POST
+  POOL
+  RETAINER
+}
+
+enum ContentFormat {
+  CLIPPING
+  UGC
+  SOUND
+  LOGO
+}
+
+enum AccessMode {
+  OPEN
+  APPLICATION
+  PRIVATE
+}
+
+enum CampaignStatus {
+  DRAFT
+  LIVE
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum MembershipStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+}
+
+enum SubmissionStatus {
+  DRAFT_PENDING
+  PENDING_REVIEW
+  APPROVED
+  FLAGGED_FRAUD
+  REJECTED
+}
+
+enum RejectionCode {
+  OFF_BRIEF
+  MISSING_DISCLOSURE
+  REUSED_CLIP
+  MISLEADING_CLAIM
+  LOW_QUALITY
+  WRONG_PRODUCT
+  NON_GENUINE_VIEWS
+}
+
+enum LedgerAccountType {
+  BRAND_ESCROW
+  PLATFORM_FEE
+  CREATOR_PENDING
+  CREATOR_AVAILABLE
+  WITHDRAWAL_CLEARING
+}
+
+enum PayoutStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+  REVERSED
+}
+
+model User {
+  id                  String     @id @default(cuid())
+  email               String?    @unique
+  phoneE164           String?    @unique
+  name                String
+  avatarUrl           String?
+  stateName           String?
+  cityName            String?
+  upiId               String?
+  roles               UserRole[] @default([CREATOR])
+  fpVisitorId         String?
+  isBanned            Boolean    @default(false)
+  approvedViewsTotal  BigInt     @default(0)
+  lifetimeEarnedPaise BigInt     @default(0)
+  createdAt           DateTime   @default(now())
+  updatedAt           DateTime   @updatedAt
+
+  socialAccounts SocialAccount[]
+  organizations  Organization[]
+  memberships    CampaignMembership[]
+  submissions    Submission[]
+  payouts        Payout[]
+  feedPosts      FeedPost[]
+  feedReplies    FeedReply[]
+  pollVotes      PollVote[]
+  notifications  Notification[]
+}
+
+model SocialAccount {
+  id               String         @id @default(cuid())
+  userId           String
+  platform         SocialPlatform
+  handle           String
+  externalUserId   String?
+  followerCount    Int            @default(0)
+  bioCode          String?
+  oauthTokenEnc    String?
+  analyticsEnabled Boolean        @default(false)
+  verifiedAt       DateTime?
+  createdAt        DateTime       @default(now())
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  memberships CampaignMembership[]
+  submissions Submission[]
+
+  @@unique([platform, handle])
+}
+
+model Organization {
+  id                    String     @id @default(cuid())
+  ownerId               String
+  name                  String
+  category              String
+  logoUrl               String?
+  websiteUrl            String?
+  socialUrl             String?
+  gstin                 String?
+  billingName           String?
+  billingEmail          String?
+  verificationRequested Boolean    @default(false)
+  isVerified            Boolean    @default(false)
+  createdAt             DateTime   @default(now())
+
+  owner     User       @relation(fields: [ownerId], references: [id])
+  campaigns Campaign[]
+}
+
+model Campaign {
+  id                    String           @id @default(cuid())
+  orgId                 String
+  title                 String
+  goal                  String
+  language              String           @default("Hinglish")
+  category              String
+  thumbnailUrl          String
+  model                 PayoutModel      @default(CPM)
+  format                ContentFormat    @default(CLIPPING)
+  accessMode            AccessMode       @default(APPLICATION)
+  platforms             SocialPlatform[]
+  cpmPaise              BigInt           // Floor: 3000 (₹30)
+  minViews              Int              @default(1000)
+  capPaise              BigInt           // Guardrail: <= budgetPaise / 2
+  budgetPaise           BigInt           // Floor: 200000 (₹2,000)
+  spentPaise            BigInt           @default(0)
+  platformFeePct        Int              @default(10)
+  botThreshold          Int              @default(70)
+  requirePreApproval    Boolean          @default(false)
+  requireOAuthAnalytics Boolean          @default(false)
+  isFeatured            Boolean          @default(false)
+  searchCount24h        Int              @default(0)
+  searchCount7d         Int              @default(0)
+  searchCount30d        Int              @default(0)
+  inviteToken           String?          @unique
+  promoCode             String?
+  trackingUrl           String?
+  referenceLinksJson    Json             // Array of up to 4 URLs + labels
+  requirementsJson      Json             // Structured checklist + ASCI disclosure + banned claims
+  questionsJson         Json?            // Up to 3 optional application questions
+  status                CampaignStatus   @default(DRAFT)
+  endsAt                DateTime
+  createdAt             DateTime         @default(now())
+  updatedAt             DateTime         @updatedAt
+
+  org         Organization         @relation(fields: [orgId], references: [id])
+  memberships CampaignMembership[]
+  submissions Submission[]
+}
+
+model CampaignMembership {
+  id              String           @id @default(cuid())
+  campaignId      String
+  userId          String
+  socialAccountId String
+  pitchText       String?
+  answersJson     Json?
+  status          MembershipStatus @default(PENDING)
+  reviewedAt      DateTime?
+  createdAt       DateTime         @default(now())
+
+  campaign      Campaign      @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  user          User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  socialAccount SocialAccount @relation(fields: [socialAccountId], references: [id])
+
+  @@unique([campaignId, userId])
+}
+
+model Submission {
+  id               String           @id @default(cuid())
+  campaignId       String
+  userId           String
+  socialAccountId  String
+  platform         SocialPlatform
+  postUrl          String
+  canonicalPostId  String           @unique // Global anti-reuse key: "IG:xyz" or "YT:abc"
+  postedAt         DateTime
+  latestViews      Int              @default(0)
+  latestLikes      Int              @default(0)
+  latestComments   Int              @default(0)
+  botScore         Int              @default(0) // 0–100 fraud risk
+  fraudSignalsJson Json?            // Array of triggered rule codes + weights
+  proofVideoUrl    String?          // S3/R2 URL for mandatory 48h analytics screen recording
+  proofRequestedAt DateTime?
+  earnedPaise      BigInt           @default(0)
+  settledPaise     BigInt           @default(0)
+  approvedAt       DateTime?
+  status           SubmissionStatus @default(PENDING_REVIEW)
+  rejectionCode    RejectionCode?
+  rejectionNote    String?
+  appealText       String?
+  appealUsed       Boolean          @default(false)
+  submittedIp      String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  campaign      Campaign       @relation(fields: [campaignId], references: [id])
+  user          User           @relation(fields: [userId], references: [id])
+  socialAccount SocialAccount  @relation(fields: [socialAccountId], references: [id])
+  snapshots     ViewSnapshot[]
+}
+
+model ViewSnapshot {
+  id               String   @id @default(cuid())
+  submissionId     String
+  istDate          String   // YYYY-MM-DD in Asia/Kolkata
+  views            Int
+  likes            Int      @default(0)
+  comments         Int      @default(0)
+  shares           Int      @default(0)
+  saves            Int      @default(0)
+  accountsReached  Int?     // Owner-level OAuth insight
+  avgWatchTimeSec  Float?   // Owner-level OAuth insight
+  skipRatePct      Float?   // Owner-level OAuth insight (IG Reels)
+  retentionPct     Float?   // Owner-level OAuth insight (YT Shorts)
+  engagedViews     Int?     // YouTube Shorts engaged views (OAuth)
+  stayedToWatchPct Float?   // YouTube Shorts "stayed to watch" % (OAuth)
+  feedTrafficPct   Float?   // % traffic from Shorts/For You feed vs External (OAuth)
+  spamCommentPct   Float?   // % of sampled comments matching bot/emoji-spam heuristics
+  audienceGeoJson  Json?    // Top viewer countries from OAuth Analytics
+  createdAt        DateTime @default(now())
+
+  submission Submission @relation(fields: [submissionId], references: [id], onDelete: Cascade)
+
+  @@unique([submissionId, istDate])
+}
+
+model LedgerEntry {
+  id             String            @id @default(cuid())
+  txGroupId      String            // Groups balanced debit/credit rows summing to 0
+  accountType    LedgerAccountType
+  ownerId        String            // campaignId or userId or "PLATFORM"
+  deltaPaise     BigInt
+  idempotencyKey String            @unique
+  metadataJson   Json?
+  createdAt      DateTime          @default(now())
+
+  @@index([accountType, ownerId])
+  @@index([txGroupId])
+}
+
+model Payout {
+  id                String       @id @default(cuid())
+  userId            String
+  upiId             String
+  grossPaise        BigInt
+  feePaise          BigInt       // 5% withdrawal fee
+  netPaise          BigInt
+  razorpayxPayoutId String?      @unique
+  status            PayoutStatus @default(QUEUED)
+  failureReason     String?
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id])
+}
+
+model FeedPost {
+  id               String      @id @default(cuid())
+  authorId         String
+  postType         String      // "TEXT" | "POLL"
+  body             String
+  pollOptionsJson  Json?       // [{ id, label }]
+  moderationStatus String      @default("APPROVED")
+  likesCount       Int         @default(0)
+  createdAt        DateTime    @default(now())
+
+  author  User        @relation(fields: [authorId], references: [id])
+  votes   PollVote[]
+  replies FeedReply[]
+}
+
+model FeedReply {
+  id        String   @id @default(cuid())
+  postId    String
+  authorId  String
+  body      String
+  createdAt DateTime @default(now())
+
+  post   FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User     @relation(fields: [authorId], references: [id])
+}
+
+model PollVote {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  optionId  String
+  createdAt DateTime @default(now())
+
+  post FeedPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([postId, userId])
+}
+
+model ActivityEvent {
+  id          String   @id @default(cuid())
+  eventType   String   // "UPI_WITHDRAWAL" | "CAMPAIGN_LAUNCHED" | "CLIP_APPROVED"
+  publicLabel String   // e.g. "Aarav withdrew ₹5,500 to UPI"
+  stateName   String?  // e.g. "Maharashtra"
+  amountPaise BigInt?
+  campaignId  String?
+  createdAt   DateTime @default(now())
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  title     String
+  body      String
+  linkUrl   String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+}
